@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>凌海市天气 — 气象宣传</title>
+  <meta name="description" content="实时天气、预报与警报 — 凌海市气象展示" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" crossorigin="anonymous" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.3.0/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+
+  <style>
+    :root{
+      --accent:#0077b6;
+      --bg:#f5f7fb;
+      --card:#ffffff;
+      --muted:#6b7280;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;font-family:Arial, sans-serif;
+      background: var(--bg);
+      color:#0f172a;
+    }
+    header{
+      background: var(--accent);
+      color:white;padding:16px;
+      display:flex;align-items:center;
+    }
+    .brand{font-weight:700;font-size:1.2rem}
+    .container{max-width:1000px;margin:20px auto;padding:0 16px}
+    .card{background:var(--card);padding:16px;border-radius:10px;box-shadow:0 4px 12px rgba(0,0,0,0.05);margin-bottom:16px}
+    .top-grid{display:grid;grid-template-columns:1fr 300px;gap:16px}
+    .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+    .metric{font-size:1.6rem;font-weight:700}
+    .small{font-size:0.85rem;color:var(--muted)}
+    #map{height:300px;border-radius:8px}
+    .forecast{display:flex;gap:10px;flex-wrap:wrap}
+    .fcard{flex:1;min-width:100px;background:linear-gradient(180deg,#fff,#f0f5fa);padding:10px;border-radius:8px;text-align:center}
+    footer{text-align:center;padding:14px 0;color:var(--muted);font-size:0.9rem}
+    .alert-bar{background:#fff4f4;border-left:4px solid #f44336;padding:10px;border-radius:6px;margin-bottom:16px}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><i class="fa-solid fa-cloud"></i> 凌海市 气象展示</div>
+  </header>
+
+  <main class="container">
+    <div id="alertContainer"></div>
+
+    <section class="card">
+      <div class="top-grid">
+        <div>
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+            <div style="flex:0 0 100px;text-align:center">
+              <div id="tempNow" style="font-size:48px;font-weight:800">--°C</div>
+              <div id="weatherNow" class="small">--</div>
+              <div id="locTime" class="small">--</div>
+            </div>
+            <div style="flex:1">
+              <div class="small">实时气象指标</div>
+              <div class="cards" style="margin-top:8px">
+                <div class="card" style="padding:10px">
+                  <div class="small">湿度</div>
+                  <div class="metric" id="rh">--%</div>
+                </div>
+                <div class="card" style="padding:10px">
+                  <div class="small">风速 / 风向</div>
+                  <div class="metric" id="wind">-- m/s</div>
+                  <div class="small" id="windDir">--</div>
+                </div>
+                <div class="card" style="padding:10px">
+                  <div class="small">气压</div>
+                  <div class="metric" id="pres">-- hPa</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div style="margin-top:24px">
+            <canvas id="tempChart" height="120"></canvas>
+          </div>
+        </div>
+        <aside>
+          <div class="card" style="margin-bottom:16px">
+            <div class="small">未来极值</div>
+            <div id="extremes">-- / --</div>
+          </div>
+          <div class="card">
+            <div class="small">贴士</div>
+            <ul style="margin:8px 0 0 16px;color:var(--muted)">
+              <li>出行请关注降水与风力变化。</li>
+              <li>强降水时段尽量避免户外活动。</li>
+            </ul>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="card">
+      <div style="font-weight:700">短期天气预报</div>
+      <div class="forecast" id="forecastContainer">
+        <!-- 预报卡片插入这里 -->
+      </div>
+    </section>
+
+    <section class="card">
+      <div style="font-weight:700">降水监测 / 地图</div>
+      <div id="map"></div>
+    </section>
+  </main>
+
+  <footer>© 2025 气象宣传演示 — 数据来源：和风天气 API</footer>
+
+  <script>
+    // --------- 配置你的和风天气 Key & 城市信息 ---------
+    const qweatherKey = "YOUR_QWEATHER_API_KEY";  // 在 https://dev.qweather.com 注册获取 :contentReference[oaicite:1]{index=1}
+    const locationId = "101071202"; // 凌海市的地理 ID（你可用和风的 City-lookup 接口查）:contentReference[oaicite:2]{index=2}
+
+    // API 路径（实况 + 预报 + 警报）
+    const urlNow = `https://devapi.qweather.com/v7/weather/now?location=${locationId}&key=${qweatherKey}&lang=zh`;
+    const urlForecast = `https://devapi.qweather.com/v7/weather/24h?location=${locationId}&key=${qweatherKey}&lang=zh`;
+    const urlWarn = `https://devapi.qweather.com/v7/warning/now?location=${locationId}&key=${qweatherKey}`;
+
+    async function fetchWeatherData() {
+      try {
+        const [resNow, res24h, resWarn] = await Promise.all([
+          fetch(urlNow),
+          fetch(urlForecast),
+          fetch(urlWarn)
+        ]);
+        const dataNow = await resNow.json();
+        const data24h = await res24h.json();
+        const dataWarn = await resWarn.json();
+
+        console.log("实况", dataNow);
+        console.log("24h 预报", data24h);
+        console.log("警报", dataWarn);
+
+        // 填充实况部分
+        const now = dataNow.now;
+        document.getElementById("tempNow").textContent = now.temp + "°C";
+        document.getElementById("weatherNow").textContent = now.text;
+        document.getElementById("locTime").textContent = dataNow.location.name + " • " + dataNow.updateTime.slice(11,16);
+        document.getElementById("rh").textContent = now.humidity + "%";
+        document.getElementById("pres").textContent = now.pressure + " hPa";
+        document.getElementById("wind").textContent = now.windSpeed + " m/s";
+        document.getElementById("windDir").textContent = now.windDir;
+
+        // 处理 24 小时预报（逐小时或每小时预报）
+        const hours = data24h.hourly;  // 数组，每小时条目
+        const labels = hours.map(h => h.fxTime.slice(11,16));
+        const temps = hours.map(h => h.temp);
+
+        const ctx = document.getElementById("tempChart").getContext("2d");
+        new Chart(ctx, {
+          type: "line",
+          data: {
+            labels,
+            datasets: [{
+              label: "未来 24 小时气温 (°C)",
+              data: temps,
+              tension: 0.3,
+              fill: true,
+              pointRadius: 2,
+              borderWidth: 2
+            }]
+          },
+          options: {
+            responsive: true,
+            plugins: { legend:{display:false} },
+            scales: { x:{display:true}, y:{beginAtZero:false} }
+          }
+        });
+
+        // 极值（最高 / 最低）简易取法
+        const tempVals = temps.map(t => Number(t));
+        const maxT = Math.max(...tempVals);
+        const minT = Math.min(...tempVals);
+        document.getElementById("extremes").textContent = `最高 ${maxT}°C / 最低 ${minT}°C`;
+
+        // 生成预报卡片（示例取前 6 个小时条目）
+        const fcDiv = document.getElementById("forecastContainer");
+        fcDiv.innerHTML = "";
+        hours.slice(0, 6).forEach(h => {
+          const el = document.createElement("div");
+          el.className = "fcard";
+          el.innerHTML = `
+            <div style="font-weight:700">${h.fxTime.slice(5,16)}</div>
+            <div class="small">${h.text}</div>
+            <div style="font-size:20px;margin-top:6px">${h.temp}°C</div>
+            <div class="small">降水概率 ${h.pop}%</div>
+          `;
+          fcDiv.appendChild(el);
+        });
+
+        // 警报处理（如果有警报）  
+        const warnList = dataWarn.warning;  // 如果没有警报，此为空
+        const alertContainer = document.getElementById("alertContainer");
+        alertContainer.innerHTML = "";
+        if (warnList && warnList.length > 0) {
+          warnList.forEach(w => {
+            const div = document.createElement("div");
+            div.className = "alert-bar";
+            div.innerHTML = `<strong>${w.title}</strong> — ${w.text}`;
+            alertContainer.appendChild(div);
+          });
+        }
+
+        // 地图显示 — 使用和风返回的经纬度（location 字段可能有 lat / lon 信息？如果没给你可以预先查）
+        const lat = Number(dataNow.location.lat);
+        const lon = Number(dataNow.location.lon);
+        const map = L.map('map').setView([lat, lon], 10);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 18,
+          attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+        // 在地图上加一个标记
+        L.marker([lat, lon]).addTo(map).bindPopup(dataNow.location.name);
+
+      } catch (err) {
+        console.error("获取天气数据失败：", err);
+        const alertContainer = document.getElementById("alertContainer");
+        alertContainer.innerHTML = `<div class="alert-bar">天气数据加载失败，请稍后重试。</div>`;
+      }
+    }
+
+    fetchWeatherData();
+  </script>
+</body>
+</html>
